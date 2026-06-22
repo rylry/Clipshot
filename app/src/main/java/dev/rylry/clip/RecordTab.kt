@@ -99,7 +99,7 @@ fun RecordTab(viewModel: MainViewModel) {
     val waveformSize = 64
     val amplitudes = remember {
         mutableStateListOf<Float>().apply {
-            repeat(waveformSize) { add(0.02f + Random.nextFloat() * 0.02f) }
+            repeat(waveformSize) { add(0.01f) }
         }
     }
 
@@ -164,7 +164,7 @@ fun RecordTab(viewModel: MainViewModel) {
                         Modifier.fillMaxWidth()
                                 .height(150.dp)
                                 .padding(horizontal = 16.dp)
-                                .background(MaterialTheme.colorScheme.background)
+                                // .background(MaterialTheme.colorScheme.background)
         )
 
         // Clock-style scrollable inputs (NumberPickers)
