@@ -24,7 +24,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val viewModel by viewModels<MainViewModel>()
-            MainScreen(viewModel)
+            // MainScreen(viewModel)
+            RecordTab(viewModel)
         }
     }
 

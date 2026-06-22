@@ -19,7 +19,12 @@ fun MainScreen(viewModel: MainViewModel) {
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
         Box(
-                modifier = Modifier.fillMaxWidth().weight(1f) // fills space above bottom TabRow
+                modifier =
+                        Modifier.fillMaxWidth()
+                                .weight(1f)
+                                .background(
+                                        MaterialTheme.colorScheme.background
+                                ) // fills space above bottom TabRow
         ) {
             when (selectedTab) {
                 0 -> RecordTab(viewModel)
@@ -32,7 +37,7 @@ fun MainScreen(viewModel: MainViewModel) {
         TabRow(
                 selectedTabIndex = selectedTab,
                 indicator = {}, // remove default indicator
-                modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+                modifier = Modifier.fillMaxWidth()
         ) {
             val selectedColor = MaterialTheme.colorScheme.primary
             val unselectedColor = selectedColor.copy(alpha = 0.5f)

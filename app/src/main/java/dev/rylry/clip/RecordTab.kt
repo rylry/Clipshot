@@ -1,6 +1,9 @@
 package dev.rylry.clip
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.widget.NumberPicker
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -18,9 +21,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -37,13 +42,57 @@ import kotlinx.coroutines.isActive
 @Composable
 fun RecordTab(viewModel: MainViewModel) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var recordingService by remember { mutableStateOf<RecordingService?>(null) }
+    val connection = remember {
+        object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                val binder = service as RecordingService.AudioServiceBinder
+                recordingService = binder.getService()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                recordingService = null
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    val intent = Intent(context, RecordingService::class.java)
+                    context.bindService(intent, connection, 0)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    // Check nullity instead of a boolean
+                    if (recordingService != null) {
+                        // context.unbindService(connection)
+                        // recordingService = null // Clear it immediately
+                    }
+                }
+                else -> {}
+            }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (recordingService != null) {
+                // context.unbindService(connection)
+                recordingService = null
+            }
+        }
+    }
+
     // NumberPicker-backed state
     var hours by remember { mutableStateOf(0) } // 0 .. 999
     var minutes by remember { mutableStateOf(0) } // 0 .. 59
     var seconds by remember { mutableStateOf(0) } // 0 .. 59
 
     // Timer state (centiseconds = 1/100 second)
-    var remainingCentis by remember { mutableStateOf(0L) } // centiseconds remaining
+    var endNanos by remember { mutableStateOf(0L) } // centiseconds remaining
     var running by remember { mutableStateOf(false) } // is countdown running
 
     // Waveform state: a list of amplitude floats, newer values added at right
@@ -55,29 +104,29 @@ fun RecordTab(viewModel: MainViewModel) {
     }
 
     // When user toggles start: compute the total centiseconds from pickers
-    fun computeTotalCentis(): Long {
+    fun endNanos(): Long {
         // clamp large values safely
         val h = max(0, min(999, hours))
         val m = max(0, min(59, minutes))
         val s = max(0, min(59, seconds))
-        return (h.toLong() * 3600 + m.toLong() * 60 + s.toLong()) * 100L
+        return (h.toLong() * 3600 + m.toLong() * 60 + s.toLong()) * 1_000_000_000 +
+                System.nanoTime()
     }
 
     // Start/stop actions
     fun start() {
-        remainingCentis = computeTotalCentis()
-        if (remainingCentis <= 0L) {
-            // Nothing to do
-            return
-        }
         running = true
         context.sendBroadcast(Intent("dev.rylry.SAVE_BUFFERS"))
-        ContextCompat.startForegroundService(
-                context,
+        val intent =
                 Intent(context, RecordingService::class.java).apply {
-                    putExtra("TIME_ALIVE_MS", remainingCentis * 10)
+                    putExtra("END_NANOS", endNanos())
                 }
-        )
+
+        // 1. Start the foreground service
+        ContextCompat.startForegroundService(context, intent)
+
+        // 2. Immediately bind to it so the UI connects right away
+        context.bindService(intent, connection, 0)
     }
 
     fun stop() {
@@ -85,43 +134,15 @@ fun RecordTab(viewModel: MainViewModel) {
         context.sendBroadcast(Intent("dev.rylry.STOP_RECORDING"))
     }
 
-    // Countdown coroutine: ticks every 10ms when running
-    LaunchedEffect(running) {
-        // high-resolution loop
-        while (running && isActive) {
-            val tickStart = System.nanoTime()
-            if (remainingCentis <= 0L) {
-                running = false
-                break
-            }
-            // decrement by 1 centisecond (10 ms)
-            remainingCentis = max(0L, remainingCentis - 1L)
-            // sleep until next 10 ms tick, adjusting for work time
-            val tickDurationNs = 10_000_000L
-            val elapsedNs = System.nanoTime() - tickStart
-            val sleepNs = tickDurationNs - elapsedNs
-            if (sleepNs > 0) {
-                delay(sleepNs / 1_000_000L) // convert to ms (coarse)
-            } else {
-                // busy schedule: yield briefly
-                kotlinx.coroutines.yield()
-            }
-        }
-    }
-
     // Waveform animation coroutine: faster updates (~30-60 FPS)
     LaunchedEffect(Unit) {
         while (isActive) {
-            // produce a new amplitude using a mix of sine and random
-            val t = System.nanoTime() / 1e9
-            val base = (sin(t * 8.0) * 0.5 + 0.5).toFloat() // oscillate faster
-            val jitter = Random.nextFloat() * 0.3f
-            val amp = 0.02f + base * 0.9f * (0.6f + jitter)
+            val amp = NativeAudio.queryWaveform() / 16384.0f
             // push and pop to simulate scrolling waveform
             if (amplitudes.size >= waveformSize) amplitudes.removeAt(0)
             amplitudes.add(amp.coerceIn(0.01f, 1.0f))
             // roughly 30-60 FPS; choose 20ms for 50 FPS -> smooth
-            delay(16L)
+            delay(30L)
         }
     }
 
@@ -131,16 +152,24 @@ fun RecordTab(viewModel: MainViewModel) {
             verticalArrangement = Arrangement.SpaceEvenly,
             horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(text = if (running) "Recording" else "Idle")
+        Text(
+                text = if (running) "Recording" else "Idle",
+                fontSize = 30.sp,
+                color = if (running) Color.Red else MaterialTheme.colorScheme.primary,
+        )
         // Waveform canvas at top
         WaveformCanvas(
                 amplitudes = amplitudes,
-                modifier = Modifier.fillMaxWidth().height(180.dp).background(Color.White)
+                modifier =
+                        Modifier.fillMaxWidth()
+                                .height(150.dp)
+                                .padding(horizontal = 16.dp)
+                                .background(MaterialTheme.colorScheme.background)
         )
 
         // Clock-style scrollable inputs (NumberPickers)
         Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 0.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
         ) {
@@ -164,16 +193,45 @@ fun RecordTab(viewModel: MainViewModel) {
             }
         }
 
+        var remaining by remember { mutableStateOf(0L) }
+
+        LaunchedEffect(Unit) {
+            while (isActive) {
+
+                val serviceEndNanos = recordingService?.getEndNanos() ?: endNanos
+
+                remaining = ((serviceEndNanos - System.nanoTime()) / 10_000_000L).coerceAtLeast(0)
+
+                if (running && remaining <= 0) {
+                    running = false
+                }
+
+                if (!running && remaining > 0) {
+                    running = true
+                }
+
+                delay(16)
+            }
+        }
         // Visible countdown timer (mm:ss:cs)
-        val totalSecondsDisplay = remainingCentis / 100L
-        val displayMinutes = (totalSecondsDisplay / 60L).toLong()
-        val displaySeconds = (totalSecondsDisplay % 60L).toLong()
-        val centis = (remainingCentis % 100L).toInt()
+        val totalSeconds = remaining / 100L
+        val totalMinutes = (totalSeconds / 60L).toLong()
+        val displayHours = (totalMinutes / 60L).toLong()
+        val displayMinutes = (totalMinutes % 60L).toLong()
+        val displaySeconds = (totalSeconds % 60L).toLong()
+        val centis = (remaining % 100L).toInt()
 
         Text(
-                text = String.format("%d:%02d.%02d", displayMinutes, displaySeconds, centis),
+                text =
+                        String.format(
+                                "%d:%02d:%02d.%02d",
+                                displayHours,
+                                displayMinutes,
+                                displaySeconds,
+                                centis
+                        ),
                 fontSize = 36.sp,
-                color = if (running) Color.Red else Color.White
+                color = if (running) Color.Red else MaterialTheme.colorScheme.primary
         )
 
         // Buttons row: Clip, Start/Stop
@@ -193,8 +251,7 @@ fun RecordTab(viewModel: MainViewModel) {
                         if (running) {
                             stop()
                         } else {
-                            // avoid starting when time is zero
-                            if (computeTotalCentis() > 0L) start()
+                            start()
                         }
                     }
             ) { Text(if (running) "Stop" else "Start") }

@@ -21,8 +21,13 @@ object NativeAudio {
         return _isRecordingActive()
     }
 
+    fun queryWaveform(): Short {
+        return _queryWaveform()
+    }
+
     external private fun _start(sampleRate: Int, durationSeconds: Int, channels: Int)
     external private fun _stop()
     external private fun _copySnapshot(out: ByteArray)
     external private fun _isRecordingActive(): Boolean
+    external private fun _queryWaveform(): Short
 }

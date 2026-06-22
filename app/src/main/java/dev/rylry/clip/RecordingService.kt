@@ -22,6 +22,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.util.Log
+import android.widget.Toast
 import androidx.annotation.RequiresPermission
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat as MediaNotificationCompat
@@ -38,6 +40,7 @@ class RecordingService : Service() {
   }
   private val binder = AudioServiceBinder()
 
+  private var endNanos = 0L
   private lateinit var wakeLock: PowerManager.WakeLock
   private lateinit var handler: Handler
   private val watchdogInterval = 5000L // 5 seconds
@@ -76,9 +79,15 @@ class RecordingService : Service() {
 
   @RequiresPermission(allOf = [Manifest.permission.RECORD_AUDIO])
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-
-    intent?.let { expirationDelay = it.getLongExtra("TIME_ALIVE_MS", 0L) }
-    handler.postDelayed({ stopSelf() }, expirationDelay)
+    intent?.let { endNanos = it.getLongExtra("END_NANOS", endNanos) }
+    if (endNanos == 0L) {
+      stopSelf()
+    } else {
+      handler.postDelayed(
+              { stopSelf() },
+              ((endNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
+      )
+    }
 
     val stopIntent: PendingIntent =
             PendingIntent.getBroadcast(
@@ -94,7 +103,6 @@ class RecordingService : Service() {
                     Intent("dev.rylry.SAVE_BUFFERS"),
                     PendingIntent.FLAG_IMMUTABLE
             )
-
     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
     wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Clip::Recording")
     startRecording()
@@ -119,7 +127,7 @@ class RecordingService : Service() {
 
     startForeground(1, notification)
 
-    return START_STICKY
+    return START_REDELIVER_INTENT
   }
 
   private val saveReceiver =
@@ -132,15 +140,20 @@ class RecordingService : Service() {
   private val stopReceiver: BroadcastReceiver =
           object : BroadcastReceiver() {
             override fun onReceive(context: Context?, internt: Intent?) {
-              // stopRecording()
+              Log.e("RecordingService", "STOP RECEIVER FIRED", Throwable())
               stopSelf()
             }
           }
 
   override fun onDestroy() {
     stopRecording()
+    Log.e("RecordingService", "onDestroy", Throwable())
     unregisterReceiver(saveReceiver)
     super.onDestroy()
+  }
+
+  override fun onUnbind(intent: Intent?): Boolean {
+    return false
   }
 
   private fun createNotificationChannel(channelId: String) {
@@ -150,7 +163,11 @@ class RecordingService : Service() {
                             "Audio Recording Service",
                             NotificationManager.IMPORTANCE_HIGH
                     )
-                    .apply { enableVibration(true) }
+                    .apply {
+                      enableVibration(false)
+                      vibrationPattern = null
+                      setSound(null, null)
+                    }
     val manager = getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(channel)
   }
@@ -170,7 +187,12 @@ class RecordingService : Service() {
     handler.removeCallbacks(watchdogRunnable)
   }
 
+  fun getEndNanos(): Long {
+    return endNanos
+  }
+
   fun saveBuffersM4A() {
+    Toast.makeText(this, "Saving File to Downloads", Toast.LENGTH_LONG).show()
     val clipTime = System.currentTimeMillis()
     val outputFile = File(filesDir, "cache.m4a")
 
