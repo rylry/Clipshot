@@ -194,7 +194,7 @@ class RecordingService : Service() {
   fun saveBuffersM4A() {
     Toast.makeText(this, "Saving File to Downloads", Toast.LENGTH_LONG).show()
     val clipTime = System.currentTimeMillis()
-    val outputFile = File(filesDir, "cache.m4a")
+    val outputFile = File(filesDir, "${clipTime}.m4a")
 
     val sampleRate = 44100
     val sampleLength = 30

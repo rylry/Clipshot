@@ -6,7 +6,6 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.widget.NumberPicker
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.*
@@ -26,7 +25,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -98,9 +96,7 @@ fun RecordTab(viewModel: MainViewModel) {
     // Waveform state: a list of amplitude floats, newer values added at right
     val waveformSize = 64
     val amplitudes = remember {
-        mutableStateListOf<Float>().apply {
-            repeat(waveformSize) { add(0.01f) }
-        }
+        mutableStateListOf<Float>().apply { repeat(waveformSize) { add(0.01f) } }
     }
 
     // When user toggles start: compute the total centiseconds from pickers
@@ -160,12 +156,9 @@ fun RecordTab(viewModel: MainViewModel) {
         // Waveform canvas at top
         WaveformCanvas(
                 amplitudes = amplitudes,
-                modifier =
-                        Modifier.fillMaxWidth()
-                                .height(150.dp)
-                                .padding(horizontal = 16.dp)
-                                // .background(MaterialTheme.colorScheme.background)
-        )
+                modifier = Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 16.dp)
+                // .background(MaterialTheme.colorScheme.background)
+                )
 
         // Clock-style scrollable inputs (NumberPickers)
         Row(
